@@ -68,23 +68,23 @@ describe("groupPermitsForInvalidation", () => {
 });
 
 describe("getFundingWalletActionLabels", () => {
-  test("uses delete wording and plural count while idle", () => {
+  test("warns that bulk deletion includes all pending owned permits, including legitimate payouts", () => {
     expect(getFundingWalletActionLabels(false, 3)).toEqual({
       primaryText: "Delete all",
       countText: "(3 Permits)",
       buttonText: "Delete",
       pendingText: "Deleting...",
-      title: "Delete bogus permits by invalidating their Permit2 nonces on-chain",
+      title: "Delete all pending permits owned by this wallet, including legitimate payouts, by invalidating their Permit2 nonces on-chain",
     });
   });
 
-  test("uses pending delete wording and singular count", () => {
+  test("retains the all-pending-owned-permits warning while deleting with a singular count", () => {
     expect(getFundingWalletActionLabels(true, 1)).toEqual({
       primaryText: "Deleting...",
       countText: "(1 Permit)",
       buttonText: "Deleting...",
       pendingText: "Deleting...",
-      title: "Delete bogus permits by invalidating their Permit2 nonces on-chain",
+      title: "Delete all pending permits owned by this wallet, including legitimate payouts, by invalidating their Permit2 nonces on-chain",
     });
   });
 

@@ -182,19 +182,20 @@ export function PermitRow({
       return <span title="Fetching swap quote...">...</span>;
     }
 
-    if (permit.quoteError) {
+    const hasCurrentQuote = !!preferredRewardTokenAddress && permit.quoteTokenAddress?.toLowerCase() === preferredRewardTokenAddress.toLowerCase();
+    if (permit.quoteError && hasCurrentQuote) {
       return <span title={`Quote Error: ${permit.quoteError}`}>{ICONS.WARNING} Error</span>;
     }
 
-    if (permit.estimatedAmountOut && preferredRewardTokenAddress) {
-      const preferredTokenInfo = getTokenInfo(chain?.id, preferredRewardTokenAddress);
+    if (permit.estimatedAmountOut && preferredRewardTokenAddress && hasCurrentQuote) {
+      const preferredTokenInfo = getTokenInfo(permit.networkId, preferredRewardTokenAddress);
       if (preferredTokenInfo) {
         try {
           const estimatedValueString = formatUnits(BigInt(permit.estimatedAmountOut), preferredTokenInfo.decimals);
           const numericValue = Number(estimatedValueString);
-          const displayValue = isNaN(numericValue) ? "Error" : numericValue.toLocaleString(undefined, { maximumSignificantDigits: 2 });
+          const displayValue = isNaN(numericValue) ? "Error" : numericValue.toLocaleString(undefined, { maximumSignificantDigits: 6 });
 
-          const originalTokenInfo = getTokenInfo(chain?.id, permit.tokenAddress as Address);
+          const originalTokenInfo = getTokenInfo(permit.networkId, permit.tokenAddress as Address);
           const originalSymbol = originalTokenInfo?.symbol || "tokens";
           const originalAmountFormatted = permit.amount && originalTokenInfo ? formatAmount(permit.amount, originalTokenInfo.decimals) : "N/A";
 
@@ -207,7 +208,7 @@ export function PermitRow({
               <button
                 className="button-as-link monospace"
                 onClick={() => window.open(`${explorerUrl}/token/${tokenAddress}?a=${ownerAddress}`, "_blank")}
-                title={`Original: ${originalAmountFormatted} ${originalSymbol}. Click to view balance on explorer.`}
+                title={`CoW quote incl. fees, 0.5% max slippage. Original: ${originalAmountFormatted} ${originalSymbol}. Click to view balance on explorer.`}
               >
                 ≈ {displayValue} {preferredTokenInfo.symbol}
               </button>

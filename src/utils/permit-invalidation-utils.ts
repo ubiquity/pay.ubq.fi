@@ -56,7 +56,7 @@ export function groupPermitsForInvalidation(permits: readonly InvalidationPermit
 }
 
 /**
- * Copy for the funding-wallet delete action, which invalidates Permit2 nonces on-chain.
+ * Copy for the funding-wallet bulk delete action, which invalidates all pending owned permits on-chain.
  */
 export function getFundingWalletActionLabels(isPending: boolean, permitCount: number): FundingWalletActionLabels {
   const countText = `(${permitCount} Permit${permitCount === 1 ? "" : "s"})`;
@@ -67,6 +67,6 @@ export function getFundingWalletActionLabels(isPending: boolean, permitCount: nu
     countText,
     buttonText: isPending ? pendingText : "Delete",
     pendingText,
-    title: "Delete bogus permits by invalidating their Permit2 nonces on-chain",
+    title: "Delete all pending permits owned by this wallet, including legitimate payouts, by invalidating their Permit2 nonces on-chain",
   };
 }
