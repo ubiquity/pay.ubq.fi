@@ -59,6 +59,7 @@ export interface PermitData {
   usdValue?: number;
 
   // --- Fields for CowSwap Quote Estimation ---
+  quoteTokenAddress?: string; // Asset priced by this quote; prevents stale estimates after preference changes
   estimatedAmountOut?: string; // Store as string (wei) to handle large numbers
-  quoteError?: string | null; // Error message if quote fetching fails for this permit's group
+  quoteError?: string | null; // Error message if this permit's payout quote fails
 }

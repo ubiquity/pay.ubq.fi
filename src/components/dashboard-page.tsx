@@ -10,6 +10,7 @@ import { usePermitInvalidation } from "../hooks/use-permit-invalidation.ts";
 import { PermitData } from "../types.ts";
 import { getFundingWalletActionLabels } from "../utils/permit-invalidation-utils.ts";
 import { hasRequiredFields } from "../utils/permit-utils.ts";
+import { loadRewardPreference, saveRewardPreference } from "../utils/reward-preference.ts";
 import { ICONS } from "./iconography.tsx";
 import { LogoSpan } from "./login-page.tsx";
 import { PermitsTable } from "./permits-table.tsx";
@@ -59,6 +60,10 @@ export function DashboardPage() {
   const { switchChainAsync } = useSwitchChain();
   const publicClient = usePublicClient({ chainId: chain?.id });
   const { data: walletClient } = useWalletClient();
+
+  useEffect(() => {
+    setPreferredRewardTokenAddress(loadRewardPreference(chain?.id));
+  }, [chain?.id]);
 
   // Custom Hook for Data Fetching & Management
   const {
@@ -161,6 +166,13 @@ export function DashboardPage() {
     let totalEstimatedValueInWei = 0n;
     const permitsToConsider = permits.filter((p) => claimablePermits.some((cp) => cp.nonce === p.nonce && cp.networkId === p.networkId));
 
+    const incompleteQuote = permitsToConsider.some(
+      (permit) =>
+        permit.tokenAddress?.toLowerCase() !== preferredRewardTokenAddress.toLowerCase() &&
+        (!permit.estimatedAmountOut || permit.quoteTokenAddress?.toLowerCase() !== preferredRewardTokenAddress.toLowerCase())
+    );
+    if (incompleteQuote) return isQuoting ? "Fetching quote..." : "Quote unavailable";
+
     permitsToConsider.forEach((permit) => {
       if (permit.tokenAddress?.toLowerCase() === preferredRewardTokenAddress.toLowerCase()) {
         if (permit.amount) {
@@ -170,7 +182,7 @@ export function DashboardPage() {
             console.error(`Error parsing original amount for estimatedTotalValue calc: ${permit.amount}`, e);
           }
         }
-      } else if (permit.estimatedAmountOut) {
+      } else if (permit.estimatedAmountOut && permit.quoteTokenAddress?.toLowerCase() === preferredRewardTokenAddress.toLowerCase()) {
         try {
           totalEstimatedValueInWei += BigInt(permit.estimatedAmountOut);
         } catch (e) {
@@ -181,12 +193,12 @@ export function DashboardPage() {
 
     try {
       const formattedValue = parseFloat(formatUnits(totalEstimatedValueInWei, preferredTokenInfo.decimals));
-      return `≈ ${formattedValue.toFixed(2)} ${preferredTokenInfo.symbol}`;
+      return `≈ ${formattedValue.toLocaleString(undefined, { maximumSignificantDigits: 6 })} ${preferredTokenInfo.symbol}`;
     } catch (e) {
       console.error("Error formatting estimated total value:", e);
       return `Error (${preferredTokenInfo.symbol})`;
     }
-  }, [claimableTotalValue, preferredRewardTokenAddress, chain?.id, permits, claimablePermits]);
+  }, [claimableTotalValue, preferredRewardTokenAddress, chain?.id, permits, claimablePermits, isQuoting]);
 
   const { handleClaimPermit, handleClaimBatch, handleClaimSequential, isClaiming, sequentialClaimError, swapSubmissionStatus, walletConnectionError } =
     usePermitClaiming({
@@ -199,6 +211,7 @@ export function DashboardPage() {
       address,
       chain: chain ?? null,
       setBalancesAndAllowances,
+      preferredRewardTokenAddress,
     });
 
   const { handleInvalidatePermit, handleInvalidatePermitsBatch, isInvalidating } = usePermitInvalidation({
@@ -242,7 +255,7 @@ export function DashboardPage() {
 
   const handlePreferenceChange = (selectedAddress: Address | null) => {
     setPreferredRewardTokenAddress(selectedAddress);
-    console.log("DashboardPage received preference change:", selectedAddress);
+    saveRewardPreference(chain?.id, selectedAddress);
   };
 
   const claimPermits = useCallback(
@@ -563,7 +576,9 @@ export function DashboardPage() {
       )}
 
       {/* Reward Preference Selector Button */}
-      {isConnected && <PreferredTokenSelectorButton chainId={chain?.id} onPreferenceChange={handlePreferenceChange} />}
+      {isConnected && (
+        <PreferredTokenSelectorButton chainId={chain?.id} selectedAddress={preferredRewardTokenAddress} onPreferenceChange={handlePreferenceChange} />
+      )}
     </>
   );
 }
