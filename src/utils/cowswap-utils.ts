@@ -5,6 +5,9 @@ import type { PermitData } from "../types.ts";
 const SETTLEMENT: Address = "0x9008D19f58AAbD9eD0D60971565AA8510560ab41";
 const VAULT_RELAYER: Address = "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110";
 const APP_DATA: Hex = `0x${"00".repeat(32)}`;
+// Precomputed keccak256 UTF-8 hashes for the only enum values accepted below.
+const KIND_SELL: Hex = "0xf3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee346775";
+const BALANCE_ERC20: Hex = "0x5a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc9";
 const SLIPPAGE_BPS = 50n; // 0.5%; the signed buy amount is the minimum received.
 const API_NETWORKS: Record<number, string> = { 1: "mainnet", 100: "xdai", 42161: "arbitrum_one" };
 const erc20Abi = [
@@ -34,10 +37,10 @@ const orderTypes = {
     { name: "validTo", type: "uint32" },
     { name: "appData", type: "bytes32" },
     { name: "feeAmount", type: "uint256" },
-    { name: "kind", type: "string" },
+    { name: "kind", type: "bytes32" },
     { name: "partiallyFillable", type: "bool" },
-    { name: "sellTokenBalance", type: "string" },
-    { name: "buyTokenBalance", type: "string" },
+    { name: "sellTokenBalance", type: "bytes32" },
+    { name: "buyTokenBalance", type: "bytes32" },
   ],
 } as const;
 
@@ -220,7 +223,15 @@ export async function submitCowSwapOrder(
     domain: { name: "Gnosis Protocol", version: "v2", chainId: params.chainId, verifyingContract: SETTLEMENT },
     types: orderTypes,
     primaryType: "Order",
-    message: { ...order, sellAmount: BigInt(order.sellAmount), buyAmount: minimumBuyAmount, feeAmount: BigInt(order.feeAmount) },
+    message: {
+      ...order,
+      sellAmount: BigInt(order.sellAmount),
+      buyAmount: minimumBuyAmount,
+      feeAmount: BigInt(order.feeAmount),
+      kind: KIND_SELL,
+      sellTokenBalance: BALANCE_ERC20,
+      buyTokenBalance: BALANCE_ERC20,
+    },
   });
   // Do not post a signature if the wallet changed networks while signing.
   await checkChain();
