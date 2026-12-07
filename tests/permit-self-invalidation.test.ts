@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import * as React from "react";
 import type { Address, Chain, PublicClient, WalletClient } from "viem";
+import { usePermitInvalidation } from "../src/hooks/use-permit-invalidation.ts";
 import type { PermitData } from "../src/types.ts";
 
 // Exercise the hook's async transaction flow without requiring a mounted dashboard.
 const state: { current: Record<string, boolean> } = { current: {} };
-mock.module("react", () => ({
-  useCallback: (callback: unknown) => callback,
-  useState: () => [state.current, (update: (previous: Record<string, boolean>) => Record<string, boolean>) => (state.current = update(state.current))],
-}));
-
-const { usePermitInvalidation } = await import("../src/hooks/use-permit-invalidation.ts");
+const originalUseCallback = React.useCallback;
+const originalUseState = React.useState;
 
 const owner: Address = "0x00000000000000000000000000000000000000aa";
 const beneficiary: Address = "0x00000000000000000000000000000000000000bb";
@@ -55,6 +53,13 @@ function setup({ address = beneficiary, chainId = 1, publicChainId = chainId, wa
 
 describe("permit self-invalidation", () => {
   beforeEach(() => {
+    spyOn(React, "useCallback").mockImplementation((callback) => callback);
+    spyOn(React, "useState").mockImplementation(
+      (() => [
+        state.current,
+        (update: (previous: Record<string, boolean>) => Record<string, boolean>) => (state.current = update(state.current)),
+      ]) as typeof React.useState
+    );
     spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => mock.restore());
@@ -172,4 +177,10 @@ describe("permit self-invalidation", () => {
     expect(flow.setError).toHaveBeenCalledWith(expect.stringContaining("User rejected request"));
     expect(state.current[permit.signature]).toBe(false);
   });
+});
+
+test("self-invalidation tests leave React hooks and other exports intact", () => {
+  expect(React.useCallback).toBe(originalUseCallback);
+  expect(React.useState).toBe(originalUseState);
+  expect(typeof React.useRef).toBe("function");
 });
