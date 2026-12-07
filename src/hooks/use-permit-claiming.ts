@@ -1,10 +1,12 @@
 // use-permit-claiming.ts: Handles single and batch permit claiming
 
-import { Dispatch, SetStateAction, useState } from "react";
-import { Address, Chain, PublicClient, WalletClient } from "viem";
+import { useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import type { Address, Chain, PublicClient, WalletClient } from "viem";
 import { NEW_PERMIT2_ADDRESS } from "../constants/config.ts";
 import permit2Abi from "../fixtures/permit2-abi.ts";
 import { AllowanceAndBalance, PermitData } from "../types.ts";
+import { getCowSwapQuote, minimumCowSwapPayout, submitCowSwapOrder, type CowSwapQuoteParams } from "../utils/cowswap-utils.ts";
 
 if (!permit2Abi) {
   throw new Error("Permit2 ABI could not be loaded");
@@ -12,6 +14,7 @@ if (!permit2Abi) {
 
 interface UsePermitClaimingProps {
   permits: PermitData[];
+  preferredRewardTokenAddress: Address | null;
   setPermits: Dispatch<SetStateAction<PermitData[]>>;
   setError: Dispatch<SetStateAction<string | null>>;
   updatePermitStatusCache: (permitKey: string, status: Partial<PermitData>) => void;
@@ -37,7 +40,7 @@ async function simulatePermitTranferFrom(publicClient: PublicClient, address: Ad
         deadline: BigInt(permit.deadline),
       },
       {
-        to: address,
+        to: permit.beneficiary,
         requestedAmount: permit.amount,
       },
       permit.owner,
@@ -62,7 +65,7 @@ async function simulateBatchPermitTransferFrom(publicClient: PublicClient, addre
         deadline: BigInt(permit.deadline),
       })),
       permitsToClaim.map((permit) => ({
-        to: address,
+        to: permit.beneficiary,
         requestedAmount: permit.amount,
       })),
       permitsToClaim.map((permit) => permit.owner),
@@ -167,10 +170,17 @@ export function usePermitClaiming({
   address,
   chain,
   setBalancesAndAllowances,
+  preferredRewardTokenAddress,
 }: UsePermitClaimingProps) {
   const [isClaiming, setIsClaiming] = useState(false);
   const [sequentialClaimError, setSequentialClaimError] = useState<string | null>(null);
-  const [swapSubmissionStatus] = useState<Record<string, { status: string; message: string }>>({});
+  const [swapSubmissionStatus, setSwapSubmissionStatus] = useState<Record<string, { status: string; message: string }>>({});
+  const processingPermits = useRef(new Set<string>());
+  const swapQueue = useRef<Promise<unknown>>(Promise.resolve());
+
+  const setSwapStatus = (permit: PermitData, status: string, message: string) => {
+    setSwapSubmissionStatus((prev) => ({ ...prev, [permit.signature]: { status, message } }));
+  };
 
   const reduceAllowance = (permits: PermitData[]) => {
     setBalancesAndAllowances((prev) => {
@@ -199,10 +209,40 @@ export function usePermitClaiming({
       return { success: false, txHash: "" };
     }
 
-    setPermits((prev) => prev.map((p) => (p.signature === permit.signature ? { ...p, claimStatus: "Pending" } : p)));
+    if (processingPermits.current.has(permitKey)) return { success: false, txHash: "" };
+    if (permit.networkId !== chain.id || publicClient.chain?.id !== permit.networkId || permit.beneficiary.toLowerCase() !== address.toLowerCase()) {
+      setError("Connect the permit beneficiary on the permit network to claim");
+      return { success: false, txHash: "" };
+    }
+    processingPermits.current.add(permitKey);
+    setPermits((prev) => prev.map((p) => (p.signature === permit.signature ? { ...p, claimStatus: "Pending", claimError: undefined } : p)));
 
     let txHash: `0x${string}` | undefined;
+    let swapParams: CowSwapQuoteParams | undefined;
+    let minimumPayout = 0n;
     try {
+      if (preferredRewardTokenAddress && permit.tokenAddress?.toLowerCase() !== preferredRewardTokenAddress.toLowerCase()) {
+        if (!permit.tokenAddress || permit.type !== "erc20-permit") throw new Error("Cash-out requires a UUSD permit");
+        swapParams = {
+          tokenIn: permit.tokenAddress as Address,
+          tokenOut: preferredRewardTokenAddress,
+          amountIn: permit.amount,
+          userAddress: address,
+          receiver: permit.beneficiary as Address,
+          chainId: permit.networkId,
+        };
+        // Reject unsupported routes before consuming the permit. The on-chain simulation below
+        // checks the funder's balance/allowance, and the transfer consumes its nonce exactly once.
+        setSwapStatus(permit, "submitting", "Checking UUSD cash-out quote...");
+        const quote = await getCowSwapQuote(swapParams);
+        minimumPayout = minimumCowSwapPayout(quote.estimatedAmountOut);
+        if (permit.estimatedAmountOut && permit.quoteTokenAddress?.toLowerCase() === preferredRewardTokenAddress.toLowerCase()) {
+          const displayedMinimum = minimumCowSwapPayout(BigInt(permit.estimatedAmountOut));
+          if (displayedMinimum > minimumPayout) minimumPayout = displayedMinimum;
+        }
+        if (quote.estimatedAmountOut < minimumPayout) throw new Error("Payout quote changed; refresh before claiming");
+      }
+      if ((await walletClient.getChainId()) !== permit.networkId) throw new Error("Wallet network changed before claiming");
       // 1. First simulate the transaction
       if (!permit2Abi) {
         throw new Error("Permit2 ABI not found - cannot simulate transaction");
@@ -227,6 +267,13 @@ export function usePermitClaiming({
       }
 
       if (!receipt) {
+        if (swapParams) {
+          setSwapStatus(
+            permit,
+            "error",
+            "Claim confirmation unavailable; no CoW order was sent. Check the claim transaction before swapping UUSD manually."
+          );
+        }
         setError(`Claim tx submitted but confirmation failed. Check explorer: ${txHash}`);
         void recordClaimWithRetries({ txHash, networkId: permit.networkId }).then((result) => {
           if (!result.ok) {
@@ -258,8 +305,39 @@ export function usePermitClaiming({
         if (!result.ok) console.warn("Failed to record claim after retries", { txHash, networkId: permit.networkId, ...result });
       });
 
+      if (swapParams) {
+        // From here the permit is already used. A rejected approval/signature or API failure
+        // must never make it claimable again: the beneficiary keeps the claimed UUSD.
+        setSwapStatus(permit, "submitting", "Permit claimed. Approve and sign the CoW cash-out order...");
+        try {
+          // Serialize approvals/signatures even when different rows are clicked together.
+          // Otherwise two open orders could overwrite each other's allowance budget.
+          const params = swapParams;
+          const submission = swapQueue.current.then(() => submitCowSwapOrder(params, publicClient, walletClient, minimumPayout));
+          swapQueue.current = submission.then(() => undefined, () => undefined);
+          const orderId = await submission;
+          setSwapStatus(permit, "submitted", `CoW order submitted (not yet settled): ${orderId}`);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setSwapStatus(
+            permit,
+            "error",
+            `Permit claimed. Cash-out failed or could not be confirmed: ${message}. ` +
+              "Any unspent UUSD remains in your wallet. Check CoW Swap for open orders before swapping manually; do not claim again."
+          );
+        }
+      }
       return { success: true, txHash };
     } catch (error) {
+      if (swapParams) {
+        setSwapStatus(
+          permit,
+          "error",
+          txHash
+            ? "Claim confirmation failed; no CoW order was sent. Check the transaction before retrying."
+            : "Cash-out cancelled or failed before the permit was claimed."
+        );
+      }
       if (isUserRejectedRequest(error)) {
         setPermits((prev) => prev.map((p) => (p.signature === permit.signature ? { ...p, claimStatus: "Idle" } : p)));
         return { success: false, txHash: "" };
@@ -292,12 +370,37 @@ export function usePermitClaiming({
         return { success: true, txHash };
       }
 
-      setPermits((prev) => prev.map((p) => (p.nonce === permit.nonce && p.networkId === permit.networkId ? { ...p, claimStatus: "Error" } : p)));
+      setPermits((prev) => prev.map((p) => (p.signature === permit.signature ? { ...p, claimStatus: "Error", claimError: errorMessage } : p)));
+      setError(errorMessage);
       return { success: false, txHash: "" };
+    } finally {
+      processingPermits.current.delete(permitKey);
+    }
+  };
+
+  // Preferred payouts use one order per permit, including Claim All and legacy Permit2.
+  // Never aggregate permits with different beneficiaries into one order.
+  const claimWithPreference = async (permitsToClaim: PermitData[]) => {
+    setIsClaiming(true);
+    setSequentialClaimError(null);
+    setError(null);
+    let result = { success: false, txHash: "" };
+    try {
+      for (const permit of permitsToClaim) {
+        result = await handleClaimPermit(permit);
+        if (!result.success) {
+          setSequentialClaimError("Cash-out stopped. Check the failed permit before retrying.");
+          break;
+        }
+      }
+      return result;
+    } finally {
+      setIsClaiming(false);
     }
   };
 
   const handleClaimSequential = async (permitsToClaim: PermitData[]) => {
+    if (preferredRewardTokenAddress) return claimWithPreference(permitsToClaim);
     if (!walletClient || !address || !chain || !publicClient) {
       console.error("Sequential claim: Wallet not connected - client:", walletClient, "address:", address, "chain:", chain);
       setError("Wallet not connected or chain unavailable");
@@ -413,6 +516,7 @@ export function usePermitClaiming({
   };
 
   const handleClaimBatch = async (permitsToClaim: PermitData[]) => {
+    if (preferredRewardTokenAddress) return claimWithPreference(permitsToClaim);
     if (!walletClient || !address || !chain || !publicClient) {
       console.error("Batch RPC: Wallet not connected - client:", walletClient, "address:", address, "chain:", chain);
       setError("Wallet not connected or chain unavailable");
