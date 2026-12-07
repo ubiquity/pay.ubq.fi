@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -57,6 +57,10 @@ jobs:
   verify:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
+    # Only a push that reaches verification can supersede branch verification.
+    concurrency:
+      group: ci-verify-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
