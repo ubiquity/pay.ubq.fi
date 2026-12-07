@@ -26,6 +26,6 @@
       "@lib/*": ["lib/*"]
     }
   },
-  "include": ["src/**/*", "lib/**/*"],
+  "include": ["src/**/*", "lib/**/*", "tests/database-types.typecheck.ts"],
   "exclude": ["node_modules", "dist", "build", "**/*.d.ts"]
 }

@@ -1,15 +1,18 @@
-// Define TokenInfo locally within PermitData if needed, or adjust PermitData
-interface TokenInfoInternal {
-  address: string;
-  network: number;
-  decimals?: number;
-}
+import type { Tables } from "./database.types.ts";
 
-interface PartnerInfoInternal {
-  wallet?: {
-    address: string;
-  };
-}
+// Only the columns selected by the permit queries are available on joined rows.
+export type PermitRow = Tables<"permits"> & {
+  token: Pick<Tables<"tokens">, "address" | "network"> | null;
+  partner: { wallet: Pick<Tables<"wallets">, "address"> | null } | null;
+  location: Pick<Tables<"locations">, "node_url"> | null;
+  users: { wallets: Pick<Tables<"wallets">, "address"> };
+};
+
+type TokenInfo = Pick<Tables<"tokens">, "address" | "network"> & { decimals?: number };
+
+type PartnerInfo = {
+  wallet?: { address: NonNullable<Tables<"wallets">["address"]> };
+};
 
 export interface AllowanceAndBalance {
   networkId: number;
@@ -22,22 +25,21 @@ export interface AllowanceAndBalance {
   error?: string;
 }
 
-// Keep PermitData as it seems to be used
 export interface PermitData {
-  nonce: string;
+  nonce: Tables<"permits">["nonce"];
   amount: bigint;
-  token_id?: number | null;
+  token_id?: Tables<"permits">["token_id"];
   networkId: number;
   beneficiary: string;
-  beneficiaryUserId?: number; // GitHub user ID for username lookup
-  deadline: string;
-  signature: string;
+  beneficiaryUserId?: Tables<"users">["id"]; // GitHub user ID for username lookup
+  deadline: Tables<"permits">["deadline"];
+  signature: Tables<"permits">["signature"];
   type: "erc20-permit" | "erc721-permit";
   owner: string; // Funder
   tokenAddress?: string;
   githubCommentUrl: string;
-  token?: TokenInfoInternal; // Use internal type
-  partner?: PartnerInfoInternal; // Use internal type
+  token?: TokenInfo;
+  partner?: PartnerInfo;
   permit2Address: `0x${string}`;
 
   // Frontend-specific statuses for validation/testing

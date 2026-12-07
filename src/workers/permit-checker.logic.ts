@@ -2,8 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { JsonRpcResponse, createRpcClient } from "@ubiquity-dao/permit2-rpc-client";
 import { type Address, encodeFunctionData, erc20Abi, hashTypedData, parseAbiItem, recoverAddress } from "viem";
 import { NEW_PERMIT2_ADDRESS, OLD_PERMIT2_ADDRESS } from "../constants/config.ts";
-import type { Database, Tables } from "../database.types.ts";
-import type { AllowanceAndBalance, PermitData } from "../types.ts";
+import type { Database } from "../database.types.ts";
+import type { AllowanceAndBalance, PermitData, PermitRow } from "../types.ts";
+
+export type { PermitRow } from "../types.ts";
 
 export interface Logger {
   log: (...args: unknown[]) => void;
@@ -46,13 +48,6 @@ interface JsonRpcRequest {
   params: unknown[];
   id: number | string;
 }
-
-// Type alias for permits row using generated types
-export type PermitRow = Tables<"permits"> & {
-  token: Tables<"tokens"> | null;
-  partner: (Tables<"partners"> & { wallet: Tables<"wallets"> | null }) | null;
-  location: Tables<"locations"> | null;
-};
 
 export type PermitMappingIssue =
   | "missing_partner_id"
@@ -238,7 +233,7 @@ export async function fetchPermitsFromDb({
               users!inner(
                   wallets!inner(address)
               )
-    `;
+    ` as const;
 
   const buildQuery = () => {
     let query = supabaseClient
@@ -265,7 +260,7 @@ export async function fetchPermitsFromDb({
       return [];
     }
 
-    const page = (result.data ?? []) as PermitRow[];
+    const page = result.data ?? [];
     if (page.length === 0) break;
 
     permitsData.push(...page);

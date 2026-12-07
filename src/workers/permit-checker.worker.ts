@@ -6,14 +6,6 @@ import type { Database } from "../database.types.ts"; // Import generated types
 import type { AllowanceAndBalance, PermitData } from "../types.ts";
 import { fetchPermitsFromDb, mapDbPermitToPermitData, type PermitRow, validatePermitsBatch } from "./permit-checker.logic.ts";
 
-type PermitRowWithBeneficiary = PermitRow & {
-  users?: {
-    wallets?: {
-      address?: string | null;
-    } | null;
-  } | null;
-};
-
 // --- Worker Setup ---
 
 export type WorkerRequest =
@@ -77,11 +69,11 @@ worker.onmessage = async (event) => {
       const connectedWalletAddress = address.toLowerCase();
 
       // Fetch permits where the connected wallet is the beneficiary (claiming)
-      const beneficiaryPermitsFromDb = (await fetchPermitsFromDb({
+      const beneficiaryPermitsFromDb = await fetchPermitsFromDb({
         supabaseClient,
         walletAddress: connectedWalletAddress,
         lastCheckTimestamp: lastCheckTimestamp ?? null,
-      })) as PermitRowWithBeneficiary[];
+      });
 
       // Fetch permits where the connected wallet is the owner (invalidation)
       const ownerJoinQuery = `
@@ -109,7 +101,7 @@ worker.onmessage = async (event) => {
       };
 
       const pageSize = 1000;
-      const ownerPermitsFromDb: PermitRowWithBeneficiary[] = [];
+      const ownerPermitsFromDb: PermitRow[] = [];
       for (let offset = 0; ; offset += pageSize) {
         const result = await buildOwnerQuery()
           .order("id", { ascending: true })
@@ -120,14 +112,14 @@ worker.onmessage = async (event) => {
           throw new Error(`Worker: owner query error: ${result.error.message}`);
         }
 
-        const page = (result.data ?? []) as PermitRowWithBeneficiary[];
+        const page = result.data ?? [];
         if (page.length === 0) break;
 
         ownerPermitsFromDb.push(...page);
         if (page.length < pageSize) break;
       }
 
-      const permitMap = new Map<number, PermitRowWithBeneficiary>();
+      const permitMap = new Map<number, PermitRow>();
       beneficiaryPermitsFromDb.forEach((permit) => permitMap.set(permit.id, permit));
       ownerPermitsFromDb.forEach((permit) => {
         if (permitMap.has(permit.id)) {

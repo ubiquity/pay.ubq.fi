@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { encodeFunctionData, hashTypedData, parseAbiItem, recoverAddress } from "viem";
-import type { Database } from "../src/database.types.ts";
+import type { Database, Tables } from "../src/database.types.ts";
+import type { PermitRow } from "../src/types.ts";
 
 export const OLD_PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 export const NEW_PERMIT2_ADDRESS = "0xd635918A75356D133d5840eE5c9ED070302C9C60";
@@ -19,14 +20,8 @@ export const PERMIT_TRANSFER_FROM_TYPES = {
   ],
 } as const;
 
-export type PermitDbRow = Database["public"]["Tables"]["permits"]["Row"];
-
-export type PermitDbRowWithJoins = PermitDbRow & {
-  token?: { address?: string | null; network?: number | string | null } | null;
-  partner?: { wallet?: { address?: string | null } | null } | null;
-  location?: { node_url?: string | null } | null;
-  users?: { wallets?: { address?: string | null } | null } | null;
-};
+export type PermitDbRow = Tables<"permits">;
+export type PermitDbRowWithJoins = PermitRow;
 
 export type Permit2Kind = "old" | "new" | "unknown";
 
@@ -146,6 +141,8 @@ export async function fetchPermitsFromDb({
     beneficiary_id,
     location_id,
     token_id,
+    partner_id,
+    updated,
     token:tokens(address, network),
     partner:partners!inner(wallet:wallets!inner(address)),
     location:locations(node_url),
@@ -170,7 +167,7 @@ export async function fetchPermitsFromDb({
 
     if (result.error) throw new Error(result.error.message);
 
-    const page = (result.data ?? []) as PermitDbRowWithJoins[];
+    const page = result.data ?? [];
     if (page.length === 0) break;
     rows.push(...page);
     if (page.length < pageSize) break;

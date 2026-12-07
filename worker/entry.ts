@@ -11,6 +11,7 @@
  * SUPABASE_SERVICE_ROLE_KEY (Worker secrets); without them the endpoint
  * answers the same "Supabase not configured" error the Deno server produced.
  */
+import type { Tables, TablesUpdate } from "../src/database.types.ts";
 import { decodeFunctionData } from "viem";
 
 export interface Env {
@@ -76,7 +77,9 @@ const isValidPermitSignatureHex = (value: string) => {
 };
 const to0xLower = (value: string) => `0x${normalizeHexLowerNo0x(value)}`;
 
-type PermitClaimLookupRow = { id: number | string; signature: string; transaction: string | null };
+type PermitClaimLookupRow = Pick<Tables<"permits">, "id" | "signature" | "transaction">;
+type PermitClaimUpdatedRow = Pick<Tables<"permits">, "id" | "signature">;
+type PermitClaimUpdate = Pick<TablesUpdate<"permits">, "transaction">;
 
 async function supabaseRequest(env: Env, path: string, init: RequestInit = {}): Promise<Response> {
   const url = `${env.SUPABASE_URL!.replace(/\/$/, "")}/rest/v1/${path}`;
@@ -187,17 +190,18 @@ async function handleRecordClaim(request: Request, env: Env): Promise<Response> 
       });
     }
 
+    const update: PermitClaimUpdate = { transaction: txHashWithPrefix };
     const updateResponse = await supabaseRequest(
       env,
       `permits?signature=in.${inList}&transaction=is.null&select=id,signature`,
       {
         method: "PATCH",
         headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ transaction: txHashWithPrefix }),
+        body: JSON.stringify(update),
       },
     );
     if (!updateResponse.ok) throw new Error(`Supabase update failed: HTTP ${updateResponse.status}`);
-    const updatedRows = (await updateResponse.json()) as Array<{ id: number | string; signature: string }>;
+    const updatedRows = (await updateResponse.json()) as PermitClaimUpdatedRow[];
 
     const matched = new Set(existingRows.map((row) => row.signature));
     const missing = normalizedSignatures.filter((signature) => !matched.has(signature));
