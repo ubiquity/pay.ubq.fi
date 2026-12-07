@@ -5,7 +5,7 @@
 - [x] Read repository guidance and inventory the active workflows.
 - [x] Add pull-request verification and gate it by changed paths.
 - [x] Filter Cloudflare deployments and reduce job overhead.
-- [ ] Validate workflows and local commands, then record estimated savings.
+- [x] Validate workflows and local commands, then record estimated savings.
 
 ## Baseline at `121b00f`
 
@@ -32,3 +32,28 @@ Only changes limited to the root README, agent guidance, this report, or Markdow
 A `development` push skips `Cloudflare Deploy` when it changes only the root README, agent guidance, this report, one of the five current spec documents, or either existing Bun test file. The ignore list uses exact paths so that a mixed push can still match within GitHub's 300-file comparison window. All other paths remain eligible, including new files, build configuration, lockfiles, toolchain files, and workflows. Manual dispatch always remains eligible.
 
 `deploy` retains its name, commands, build and deployment conditions, and Wrangler version. It uses a shallow checkout with credentials discarded and a ten-minute timeout. Pushes and dispatches share one deployment concurrency group with `cancel-in-progress: false`. GitHub may replace a pending run while the active deployment finishes. Bun and Deno cache downloaded packages using dependency file hashes. The installs, Vite build, and Wrangler packaging still execute on eligible runs under their existing conditions.
+
+## Example change sets
+
+| Changes | Pull request | Push to `development` |
+| --- | --- | --- |
+| `README.md` only | `changes` runs, `verify` reports skipped | `changes` runs, `verify` reports skipped, and no Cloudflare run is created |
+| `src/utils/permit-invalidation-utils.ts` only | `changes` and `verify` run | `changes`, `verify`, and `deploy` run |
+| `.github/workflows/cloudflare-deploy.yml` only | `changes` and `verify` run | `changes`, `verify`, and `deploy` run |
+| `worker/entry_test.ts` only | `changes` and `verify` run | `changes` and `verify` run, and no Cloudflare run is created |
+
+`deploy` runs only on eligible pushes or manual dispatches. Its existing condition still controls the build and Wrangler steps.
+
+## Validation
+
+- `actionlint .github/workflows/*.yml` with v1.7.12 from the official release exited 0 with no diagnostics for both workflows. PyYAML 6.0.3 also parsed both files.
+- The Bash step from `ci.yml` produced the expected outputs in scratch Git repositories for all four examples, a lockfile edit, a mixed docs/source push, a nested spec edit, a source rename into the docs tree, and unavailable comparisons. The PR fixture advanced the base branch to confirm the diff used the merge base. The deployment exclusions matched the expected paths and the existing install, build, and Wrangler steps matched the baseline.
+- `bun install --frozen-lockfile` succeeded with Bun 1.4.0 in a clean checkout. `bun test` passed all 12 tests across two files.
+- The deployment install sequence (`bun install`, then `deno install` with Deno 2.9.8) succeeded in a scratch checkout. The subsequent `bun run build` finished in about 9s, and `WRANGLER_SEND_METRICS=false bunx wrangler@4.20.3 deploy --dry-run` packaged the Worker and exited 0. Live Actions execution, cache transfer times, and the production deployment were unmeasured.
+
+## Estimated runner minutes and owner actions
+
+- `CI` costs an estimated 4–8s (0.07–0.13 runner minutes) for `changes` and 9–16s (0.15–0.27 runner minutes) when `verify` also runs. The estimates use public checkout/setup timings, a local frozen install of about 7s, and the 0.1s local suite.
+- On a docs-only PR, the gate saves an estimated 0.15–0.27 runner minutes compared with always running the new verification job. The previous workflow ran zero PR jobs, so a typical code PR adds an estimated 0.22–0.40 runner minutes per revision.
+- October and November 2026 had nine PRs targeting `development` with verification inputs and three Cloudflare pushes in the public samples. The README-only push used 21s, implying about 0.18 deployment runner minutes saved per month at that frequency. At the same volume and one revision per PR, the new checks add an estimated net 1.1–2.1 runner minutes per month after that deployment saving, before cache and cancellation effects. [Pull request history](https://github.com/ubiquity/pay.ubq.fi/pulls?q=is%3Apr+base%3Adevelopment) · [Cloudflare Actions history](https://github.com/ubiquity/pay.ubq.fi/actions/workflows/cloudflare-deploy.yml)
+- No manual owner actions are required for these changes. The existing `Cloudflare Deploy` workflow and `deploy` check keep their names. The new CI checks are `changes` and `verify`.
