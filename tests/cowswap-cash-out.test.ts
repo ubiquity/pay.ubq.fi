@@ -259,6 +259,31 @@ describe("CoW order submission", () => {
     });
   });
 
+  test("signs bytes32 enum hashes while preserving string enums in API requests", async () => {
+    const { requests, events } = api();
+    const client = clients(events);
+    await submitCowSwapOrder(params, client.publicClient, client.walletClient);
+    const signed = client.signTypedData.mock.calls[0][0] as {
+      types: { Order: { name: string; type: string }[] };
+      message: Record<string, unknown>;
+    };
+    const enumFields = ["kind", "sellTokenBalance", "buyTokenBalance"];
+    expect(signed.types.Order.filter(({ name }) => enumFields.includes(name))).toEqual([
+      { name: "kind", type: "bytes32" },
+      { name: "sellTokenBalance", type: "bytes32" },
+      { name: "buyTokenBalance", type: "bytes32" },
+    ]);
+    // Keccak-256 of the UTF-8 strings "sell" and "erc20", not their hex text.
+    expect(signed.message).toMatchObject({
+      kind: "0xf3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee346775",
+      sellTokenBalance: "0x5a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc9",
+      buyTokenBalance: "0x5a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc9",
+    });
+    for (const { body } of requests) {
+      expect(body).toMatchObject({ kind: "sell", sellTokenBalance: "erc20", buyTokenBalance: "erc20" });
+    }
+  });
+
   test("does not reapprove an adequate allowance", async () => {
     const { events } = api();
     const client = clients(events, { allowance: AMOUNT });
