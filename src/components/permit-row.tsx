@@ -60,6 +60,14 @@ export function PermitRow({
 
   const isOwner = !!address && permit.owner.toLowerCase() === address.toLowerCase();
   const canInvalidate = isOwner && !isClaimed && !isInvalidating;
+  const canSelfInvalidate =
+    !isOwner &&
+    !!address &&
+    permit.beneficiary.toLowerCase() === address.toLowerCase() &&
+    permit.type === "erc20-permit" &&
+    !!permit.tokenAddress &&
+    !isClaimed &&
+    !!onInvalidatePermit;
   const fundingWalletActionLabels = getFundingWalletActionLabels(isInvalidating, 1);
 
   const rowClassName = (() => {
@@ -275,6 +283,19 @@ export function PermitRow({
           {showButtonIcon && buttonIcon}
           <span>{finalButtonText}</span>
         </button>
+        {canSelfInvalidate && (
+          <button
+            onClick={async () => {
+              if (window.confirm("Permanently delete this permit? This uses gas to invalidate it on-chain without claiming any tokens and cannot be undone.")) {
+                await onInvalidatePermit?.(permit);
+              }
+            }}
+            disabled={!isConnected || !chain || !!networkMismatch || isClaimingThis || isInvalidating}
+            title={networkMismatch ? `Switch to ${targetNetworkName} to delete this permit` : "Permanently invalidate this permit without claiming any tokens"}
+          >
+            {isInvalidating ? "Deleting..." : "Delete"}
+          </button>
+        )}
         {!networkMismatch && permit.claimError && <div className="status-error extra-small-font margin-top-4">Error: {permit.claimError}</div>}
         {!networkMismatch && permit.checkError && <div className="status-error extra-small-font margin-top-4">Check Failed: {permit.checkError}</div>}
         {!permit.claimError && !permit.checkError && permit.testError && (
