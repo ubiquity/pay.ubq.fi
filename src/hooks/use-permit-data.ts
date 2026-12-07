@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Address } from "viem";
 import type { AllowanceAndBalance, PermitData } from "../types.ts";
-import { getCowSwapQuote } from "../utils/cowswap-utils.ts";
+import { quotePermitRewards } from "../utils/cowswap-utils.ts";
 import { applyPermitStatusOverrides, loadPermitStatusCache, upsertPermitStatusOverride } from "../utils/permit-status-cache.ts";
 import type { WorkerResponse } from "../workers/permit-checker.worker.ts";
 import { getPermitCheckerWorker, type PermitCheckerWorker } from "../workers/permit-worker-client.ts";
@@ -51,93 +51,7 @@ export function usePermitData({ address, isConnected, preferredRewardTokenAddres
   );
 
   const fetchQuotes = useCallback(
-    async (permitsMap: Map<string, PermitData>): Promise<Map<string, PermitData>> => {
-      if (!preferredRewardTokenAddress || !address || !chainId) {
-        permitsMap.forEach((permit) => {
-          delete permit.estimatedAmountOut;
-          delete permit.quoteError;
-        });
-        return permitsMap;
-      }
-      setIsQuoting(true);
-      const updated = new Map(permitsMap);
-      const byToken = new Map<Address, PermitData[]>();
-      updated.forEach((permit) => {
-        if (
-          permit.tokenAddress &&
-          permit.type === "erc20-permit" &&
-          permit.status !== "Claimed" &&
-          permit.claimStatus !== "Success" &&
-          permit.claimStatus !== "Pending"
-        ) {
-          const group = byToken.get(permit.tokenAddress as Address) || [];
-          group.push(permit);
-          byToken.set(permit.tokenAddress as Address, group);
-        }
-      });
-      for (const [tokenIn, group] of byToken.entries()) {
-        if (tokenIn.toLowerCase() === preferredRewardTokenAddress.toLowerCase()) {
-          group.forEach((p) => {
-            delete p.estimatedAmountOut;
-            delete p.quoteError;
-            updated.set(p.signature, p);
-          });
-          continue;
-        }
-        let total = 0n;
-        group.forEach((p) => {
-          if (p.amount) {
-            try {
-              total += p.amount;
-            } catch (e: unknown) {
-              console.warn("Failed to parse permit amount", { amount: p.amount, error: e });
-            }
-          }
-        });
-        if (total === 0n) {
-          group.forEach((p) => {
-            delete p.estimatedAmountOut;
-            delete p.quoteError;
-            updated.set(p.signature, p);
-          });
-          continue;
-        }
-        try {
-          const quote = await getCowSwapQuote({
-            tokenIn,
-            tokenOut: preferredRewardTokenAddress,
-            amountIn: total,
-            userAddress: address,
-            chainId,
-          });
-          const groupOut = quote.estimatedAmountOut;
-          group.forEach((p) => {
-            if (p.amount && total > 0n) {
-              try {
-                const amt = p.amount;
-                p.estimatedAmountOut = ((amt * groupOut) / total).toString();
-                p.quoteError = null;
-              } catch {
-                p.estimatedAmountOut = undefined;
-                p.quoteError = "Calculation error";
-              }
-            } else {
-              p.estimatedAmountOut = undefined;
-              p.quoteError = p.amount ? "Group total is zero" : "Missing amount";
-            }
-            updated.set(p.signature, p);
-          });
-        } catch (e: unknown) {
-          group.forEach((p) => {
-            delete p.estimatedAmountOut;
-            p.quoteError = e instanceof Error ? e.message : typeof e === "string" ? e : "Quote fetching failed";
-            updated.set(p.signature, p);
-          });
-        }
-      }
-      setIsQuoting(false);
-      return updated;
-    },
+    (permitsMap: Map<string, PermitData>) => quotePermitRewards(permitsMap, preferredRewardTokenAddress, address, chainId),
     [preferredRewardTokenAddress, address, chainId]
   );
 
@@ -188,16 +102,9 @@ export function usePermitData({ address, isConnected, preferredRewardTokenAddres
           });
 
           setBalancesAndAllowances(data.balancesAndAllowances);
-          fetchQuotes(newPermits)
-            .then((mapWithQuotes) => {
-              allPermitsRef.current = mapWithQuotes;
-              filterPermits(allPermitsRef.current);
-              setIsLoading(false);
-            })
-            .catch((e) => {
-              setError(`Failed to fetch swap quotes: ${e instanceof Error ? e.message : e}`);
-              setIsLoading(false);
-            });
+          allPermitsRef.current = newPermits;
+          filterPermits(newPermits);
+          setIsLoading(false);
           break;
         }
         case "PERMITS_ERROR": {
@@ -225,7 +132,7 @@ export function usePermitData({ address, isConnected, preferredRewardTokenAddres
       worker.removeEventListener("message", onMessage as EventListener);
       worker.removeEventListener("error", onError as EventListener);
     };
-  }, [worker, address, fetchQuotes, filterPermits]);
+  }, [worker, address, filterPermits]);
 
   useEffect(() => {
     const normalizedAddress = address?.toLowerCase() ?? null;
@@ -260,22 +167,40 @@ export function usePermitData({ address, isConnected, preferredRewardTokenAddres
   }, [isConnected, address, worker]);
 
   useEffect(() => {
+    let cancelled = false;
     if (isConnected && address && chainId && worker && !isLoading) {
+      setIsQuoting(true);
       fetchQuotes(new Map(allPermitsRef.current))
-        .then((mapWithQuotes: Map<string, PermitData>) => {
-          allPermitsRef.current = mapWithQuotes;
+        .then((mapWithQuotes) => {
+          if (cancelled) return; // A newer preference/account/network must win over stale quotes.
+          // Quote requests can overlap a claim. Merge only quote fields into the
+          // latest records so a completed/pending claim is never made claimable again.
+          mapWithQuotes.forEach((quoted, key) => {
+            const current = allPermitsRef.current.get(key);
+            if (current) {
+              allPermitsRef.current.set(key, {
+                ...current,
+                estimatedAmountOut: quoted.estimatedAmountOut,
+                quoteError: quoted.quoteError,
+                quoteTokenAddress: quoted.quoteTokenAddress,
+              });
+            }
+          });
           filterPermits(allPermitsRef.current);
         })
         .catch((e: unknown) => {
-          setError(`Failed to update swap quotes: ${e instanceof Error ? e.message : String(e)}`);
-          allPermitsRef.current.forEach((permit: PermitData) => {
-            delete permit.estimatedAmountOut;
-            permit.quoteError = `Failed to update quote: ${e instanceof Error ? e.message : String(e)}`;
-          });
-          filterPermits(allPermitsRef.current);
+          if (!cancelled) setError(`Failed to update swap quotes: ${e instanceof Error ? e.message : String(e)}`);
+        })
+        .finally(() => {
+          if (!cancelled) setIsQuoting(false);
         });
+    } else {
+      setIsQuoting(false);
     }
-  }, [preferredRewardTokenAddress, isConnected, address, chainId, worker, isLoading, fetchQuotes, filterPermits]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, address, chainId, worker, isLoading, fetchQuotes, filterPermits]);
 
   const updatePermitStatusCache = useCallback(
     (permitKey: string, statusUpdate: Partial<PermitData>) => {

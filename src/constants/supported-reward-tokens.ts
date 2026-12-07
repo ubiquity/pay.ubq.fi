@@ -20,8 +20,6 @@ const GNOSIS_TOKENS: RewardTokenInfo[] = [
 
 // --- Ethereum Mainnet (1) ---
 const MAINNET_TOKENS: RewardTokenInfo[] = [
-  // !!! IMPORTANT: Replace placeholder UUSD address when known !!!
-  { address: "0xb6919Ef2ee4aFC163BC954C5678e2BB570c2D103", symbol: "UUSD", decimals: 18 }, // <<< PLACEHOLDER UUSD ADDRESS
   { address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", symbol: "WETH", decimals: 18 }, // Common WETH
   { address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", symbol: "USDT", decimals: 6 }, // Common USDT
   { address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", symbol: "USDC", decimals: 6 }, // Common USDC
@@ -66,4 +64,9 @@ export function getTokenInfo(chainId: number | undefined, tokenAddress: Address 
   if (!chainId || !tokenAddress) return undefined;
   const tokens = getSupportedRewardTokensForChain(chainId);
   return tokens.find((token) => token.address.toLowerCase() === tokenAddress.toLowerCase());
+}
+
+// Only configured UUSD deployments may fund cash-out orders. Never use placeholder addresses.
+export function getSettlementToken(chainId: number | undefined): RewardTokenInfo | undefined {
+  return getSupportedRewardTokensForChain(chainId).find((token) => token.symbol === "UUSD");
 }
