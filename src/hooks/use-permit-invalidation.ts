@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { Address, Chain, PublicClient, WalletClient } from "viem";
+import type { Address, Chain, PublicClient, WalletClient } from "viem";
 import permit2Abi from "../fixtures/permit2-abi.ts";
-import { PermitData } from "../types.ts";
+import type { PermitData } from "../types.ts";
 import { deriveNonceBitmap, groupPermitsForInvalidation } from "../utils/permit-invalidation-utils.ts";
 
 interface UsePermitInvalidationProps {
@@ -37,22 +37,51 @@ export function usePermitInvalidation({
         return { success: false, txHash: "" };
       }
 
-      if (permit.owner.toLowerCase() !== address.toLowerCase()) {
-        setError("You can only invalidate permits you own");
+      const isOwner = permit.owner.toLowerCase() === address.toLowerCase();
+      if (!isOwner && permit.beneficiary.toLowerCase() !== address.toLowerCase()) {
+        setError("You can only invalidate permits you own or receive");
         setIsInvalidating((prev) => ({ ...prev, [permitKey]: false }));
         return { success: false, txHash: "" };
       }
 
       try {
-        const { wordPos, bitMask } = deriveNonceBitmap(BigInt(permit.nonce));
+        if (
+          chain.id !== permit.networkId ||
+          (publicClient.chain && publicClient.chain.id !== permit.networkId) ||
+          (walletClient.chain && walletClient.chain.id !== permit.networkId)
+        ) {
+          throw new Error("Switch to the permit's network before deleting it");
+        }
+        if (!isOwner && (permit.type !== "erc20-permit" || !permit.tokenAddress)) {
+          throw new Error("Only ERC20 permits with a token address can be self-invalidated");
+        }
 
-        const { request } = await publicClient.simulateContract({
-          address: permit.permit2Address,
-          abi: permit2Abi,
-          functionName: "invalidateUnorderedNonces",
-          args: [wordPos, bitMask],
-          account: address,
-        });
+        const { wordPos, bitMask } = deriveNonceBitmap(BigInt(permit.nonce));
+        const { request } = isOwner
+          ? await publicClient.simulateContract({
+              address: permit.permit2Address,
+              abi: permit2Abi,
+              functionName: "invalidateUnorderedNonces",
+              args: [wordPos, bitMask],
+              account: address,
+            })
+          : await publicClient.simulateContract({
+              address: permit.permit2Address,
+              abi: permit2Abi,
+              functionName: "permitTransferFrom",
+              args: [
+                {
+                  permitted: { token: permit.tokenAddress, amount: permit.amount },
+                  nonce: BigInt(permit.nonce),
+                  deadline: BigInt(permit.deadline),
+                },
+                // Only the signed spender can consume the owner's nonce without claiming any tokens.
+                { to: address, requestedAmount: 0n },
+                permit.owner,
+                permit.signature,
+              ],
+              account: address,
+            });
 
         const txHash = await walletClient.writeContract(request);
 
