@@ -8,7 +8,7 @@ import { getTokenInfo } from "../constants/supported-reward-tokens.ts";
 import { config } from "../main.tsx";
 import type { PermitData } from "../types.ts";
 import { parseGitHubUrl, truncateAddress } from "../utils/format-utils.ts";
-import { getFundingWalletActionLabels } from "../utils/permit-invalidation-utils.ts";
+import { getFundingWalletActionLabels, isPermitUnexpired } from "../utils/permit-invalidation-utils.ts";
 import { formatAmount, hasRequiredFields } from "../utils/permit-utils.ts";
 import { ICONS } from "./iconography.tsx";
 
@@ -66,6 +66,7 @@ export function PermitRow({
     permit.beneficiary.toLowerCase() === address.toLowerCase() &&
     permit.type === "erc20-permit" &&
     !!permit.tokenAddress &&
+    isPermitUnexpired(permit.deadline) &&
     !isClaimed &&
     !!onInvalidatePermit;
   const fundingWalletActionLabels = getFundingWalletActionLabels(isInvalidating, 1);

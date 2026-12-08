@@ -26,6 +26,13 @@ export type FundingWalletActionLabels = {
 };
 
 /**
+ * Permit2 accepts transfers through the deadline's whole Unix second.
+ */
+export function isPermitUnexpired(deadline: string, nowMs = Date.now()): boolean {
+  return Number(deadline) >= Math.floor(nowMs / 1000);
+}
+
+/**
  * Derives the Permit2 unordered-nonce word position and the bit within that word.
  */
 export function deriveNonceBitmap(nonce: bigint | number | string): NonceBitmap {
