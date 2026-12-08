@@ -1,5 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { deriveNonceBitmap, getFundingWalletActionLabels, groupPermitsForInvalidation } from "../src/utils/permit-invalidation-utils.ts";
+import { deriveNonceBitmap, getFundingWalletActionLabels, groupPermitsForInvalidation, isPermitUnexpired } from "../src/utils/permit-invalidation-utils.ts";
+
+describe("isPermitUnexpired", () => {
+  const deadline = "2000000000";
+
+  test("rejects expired permits for beneficiary self-invalidation", () => {
+    expect(isPermitUnexpired(deadline, 2_000_000_001_000)).toBe(false);
+  });
+
+  test("allows permits with a future deadline", () => {
+    expect(isPermitUnexpired(deadline, 1_999_999_999_999)).toBe(true);
+  });
+
+  test("allows the entire deadline second, matching Permit2's inclusive deadline", () => {
+    expect(isPermitUnexpired(deadline, 2_000_000_000_000)).toBe(true);
+    expect(isPermitUnexpired(deadline, 2_000_000_000_999)).toBe(true);
+  });
+});
 
 describe("deriveNonceBitmap", () => {
   test("derives Permit2 unordered nonce word positions and bit masks", () => {
